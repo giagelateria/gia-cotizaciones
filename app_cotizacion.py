@@ -51,7 +51,7 @@ GRAY   = colors.HexColor("#666666")
 PRECIO_100_CTG    = 2_500_000
 COSTO_EMPLEADO    =   100_000
 COSTO_TRANSPORTE  =   250_000
-SURCHARGE_RURAL   =   400_000
+SURCHARGE_RURAL   =   300_000
 FIJOS_CTG         = COSTO_EMPLEADO + COSTO_TRANSPORTE
 PRECIO_POR_GELATO = (PRECIO_100_CTG - FIJOS_CTG) / 100   # 21,500
 
@@ -421,7 +421,7 @@ def pagina(clave_fija=None):
         ubicacion = st.radio(
             "Ubicación del evento",
             ["Cartagena (ciudad / Centro Histórico)",
-             "Rural / fuera de Cartagena  (+$400.000 transporte)"],
+             "Rural / fuera de Cartagena  (+$300.000 transporte)"],
             horizontal=True,
         )
         es_rural = "Rural" in ubicacion
@@ -511,7 +511,7 @@ def pagina(clave_fija=None):
                 <span>{fmt_precio(p_rural)}</span>
             </div>
             """, unsafe_allow_html=True)
-        st.markdown("<br><small style='color:#999'>Precio base 100 gelatos Cartagena: $2.500.000 COP · Rural incluye +$400.000 transporte</small>", unsafe_allow_html=True)
+        st.markdown("<br><small style='color:#999'>Precio base 100 gelatos Cartagena: $2.500.000 COP · Rural incluye +$300.000 transporte</small>", unsafe_allow_html=True)
 
     # ── Footer ─────────────────────────────────────────────────────────────────────
     st.markdown("<br>", unsafe_allow_html=True)
