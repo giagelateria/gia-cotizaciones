@@ -59,6 +59,19 @@ def calcular_precio(cantidad: int, es_rural: bool) -> int:
     fijos = FIJOS_CTG + (SURCHARGE_RURAL if es_rural else 0)
     return int(round((fijos + cantidad * PRECIO_POR_GELATO) / 50_000) * 50_000)
 
+MIN_GELATOS = 50
+MAX_GELATOS = 500
+
+def sabores(cantidad: int) -> int:
+    """Cuántos sabores puede escoger el cliente según la cantidad de gelatos."""
+    if cantidad <= 50:
+        return 2
+    if cantidad <= 100:
+        return 3
+    if cantidad <= 150:
+        return 5
+    return 6
+
 def fmt_precio(p: int) -> str:
     return "${:,.0f} COP".format(p).replace(",", ".")
 
@@ -232,7 +245,7 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
         f"<b>Hasta {cantidad} gelatos</b> artesanales en vaso de 4 oz",
         "Carrito GIA, con transporte, montaje y desmontaje",
         "<b>4 horas de servicio</b>, con 1 persona del equipo GIA",
-        "Sabores a su elección, con nuestra asesoría",
+        f"<b>{sabores(cantidad)} sabores</b> a su elección",
         "Vasos, cucharas y servilletas GIA",
     ])
     caja = Table([[[
@@ -414,7 +427,7 @@ def pagina(clave_fija=None):
         with col2:
             fecha_ev = st.date_input("Fecha del evento", value=None, min_value=hoy(),
                                      format="DD/MM/YYYY")
-            cantidad = st.number_input("Cantidad de gelatos", min_value=10, max_value=500,
+            cantidad = st.number_input("Cantidad de gelatos", min_value=MIN_GELATOS, max_value=MAX_GELATOS,
                                        value=100, step=5)
 
         st.markdown("<br>", unsafe_allow_html=True)
@@ -458,7 +471,7 @@ def pagina(clave_fija=None):
                 st.markdown(f"**Evento:** {titulo_tipo(tipo)}")
                 st.markdown(f"**Fecha:** {fecha}")
             with col_r2:
-                st.markdown(f"**Gelatos:** {cantidad}")
+                st.markdown(f"**Gelatos:** {cantidad} ({sabores(cantidad)} sabores)")
                 st.markdown(f"**Ubicación:** {'Rural / fuera de Cartagena' if es_rural else 'Cartagena'}")
 
             st.markdown(f"""
@@ -501,12 +514,12 @@ def pagina(clave_fija=None):
             <span>Rural / Fuera CTG</span>
         </div>
         """, unsafe_allow_html=True)
-        for qty in [25, 50, 75, 100, 125, 150, 200]:
+        for qty in [50, 75, 100, 125, 150, 200, 300, 400, 500]:
             p_ctg   = calcular_precio(qty, False)
             p_rural = calcular_precio(qty, True)
             st.markdown(f"""
             <div class="escala-row">
-                <span>{qty} gelatos</span>
+                <span>{qty} gelatos, {sabores(qty)} sabores</span>
                 <span>{fmt_precio(p_ctg)}</span>
                 <span>{fmt_precio(p_rural)}</span>
             </div>
