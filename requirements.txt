@@ -1,2 +1,2 @@
-streamlit
-reportlab
+streamlit==1.69.0
+reportlab==5.0.1

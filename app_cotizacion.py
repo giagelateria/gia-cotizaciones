@@ -7,27 +7,38 @@ Ejecutar: streamlit run app_cotizacion.py
 import streamlit as st
 import io
 import os
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+from functools import partial
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Image,
-    HRFlowable, Table, TableStyle, PageBreak
+    HRFlowable, Table, TableStyle
 )
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import inch, cm
+from reportlab.lib.units import inch
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_JUSTIFY
-from reportlab.pdfgen import canvas as rl_canvas
+from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.utils import ImageReader
+from xml.sax.saxutils import escape
 
 # ── Rutas de assets ────────────────────────────────────────────────────────────
 BASE_DIR    = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH    = os.path.join(BASE_DIR, "logo_gia.png")
 PATRON_PATH  = os.path.join(BASE_DIR, "patron_dorado.png")
 BARRERA_PATH = os.path.join(BASE_DIR, "barrera.png")
-FOTO1_PATH   = os.path.join(BASE_DIR, "foto_gia_1.png")
-FOTO2_PATH   = os.path.join(BASE_DIR, "foto_gia_2.jpeg")
-FOTO3_PATH   = os.path.join(BASE_DIR, "foto_gia_3.png")
+FOTOS        = [os.path.join(BASE_DIR, f) for f in
+                ("foto_carrito.jpg", "foto_vaso.jpg", "foto_carrito_evento.jpg")]
+
+# ── Quién firma la propuesta ───────────────────────────────────────────────────
+# Cada persona, menos la primera, tiene su propio enlace. La clave es la dirección:
+#   https://gia-cotizaciones.streamlit.app/michelle-correa
+# Si "cargo" o "whatsapp" están vacíos, esa parte no sale en la propuesta.
+WHATSAPP_GIA = "300 785 6068"
+ASESORES = {
+    "melissa-gil":     {"nombre": "Melissa Gil",     "cargo": "Co-fundadora & CEO",           "whatsapp": WHATSAPP_GIA},
+    "michelle-correa": {"nombre": "Michelle Correa", "cargo": "", "whatsapp": ""},
+}
 
 # ── Colores GIA ────────────────────────────────────────────────────────────────
 NAVY   = colors.HexColor("#3D4A6B")
@@ -51,90 +62,60 @@ def calcular_precio(cantidad: int, es_rural: bool) -> int:
 def fmt_precio(p: int) -> str:
     return "${:,.0f} COP".format(p).replace(",", ".")
 
-# ── Textos por tipo de evento ──────────────────────────────────────────────────
+# ── Una sola frase por tipo de evento ──────────────────────────────────────────
 TEXTOS = {
-    "Boda": {
-        "titulo_tipo": "BODA",
-        "intro": "En una boda, el postre no es un detalle más: es uno de los últimos recuerdos que se llevan los invitados. Un momento de pausa, celebración y disfrute compartido. Nuestra propuesta está pensada para crear una experiencia fresca, elegante y memorable.",
-        "subtitulo": "Propuesta GIA para su boda",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para integrarse de manera armónica al ambiente del evento y sorprender a sus invitados con un momento distinto y especial.",
-        "nota_reserva": "Debido a la alta demanda en temporada de bodas en Cartagena, las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos junto a ustedes la selección de sabores y el momento ideal del servicio dentro del cronograma de la boda, para que el gelato se convierta en uno de los momentos más especiales de la celebración.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer parte de este día tan especial.",
-    },
-    "Matrimonio": {
-        "titulo_tipo": "MATRIMONIO",
-        "intro": "En un matrimonio, el postre no es un detalle más: es uno de los últimos recuerdos que se llevan los invitados. Un momento de pausa, celebración y disfrute compartido. Nuestra propuesta está pensada para crear una experiencia fresca, elegante y memorable.",
-        "subtitulo": "Propuesta GIA para su matrimonio",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para integrarse de manera armónica al ambiente del evento y sorprender a sus invitados con un momento distinto y especial.",
-        "nota_reserva": "Debido a la alta demanda en temporada de matrimonios en Cartagena, las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos junto a ustedes la selección de sabores y el momento ideal del servicio dentro del cronograma del matrimonio, para que el gelato se convierta en uno de los momentos más especiales de la celebración.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer parte de este día tan especial.",
-    },
-    "Cumpleaños": {
-        "titulo_tipo": "CUMPLEAÑOS",
-        "intro": "Un cumpleaños merece un momento de celebración auténtica. El gelato artesanal de GIA convierte cualquier reunión en una experiencia gastronómica que los invitados recordarán con cariño.",
-        "subtitulo": "Propuesta GIA para su celebración",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para deleitar a sus invitados y hacer de su cumpleaños un momento fresco, divertido y memorable.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores y el momento ideal del servicio para que el gelato sea la sorpresa de la noche.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer de este cumpleaños algo verdaderamente especial.",
-    },
-    "Evento Corporativo": {
-        "titulo_tipo": "EVENTO CORPORATIVO",
-        "intro": "En los eventos corporativos, los detalles marcan la diferencia. Un servicio de gelato artesanal GIA añade un toque distintivo y sofisticado que eleva la experiencia de sus colaboradores e invitados.",
-        "subtitulo": "Propuesta GIA para su evento",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para integrarse al ambiente corporativo y ofrecer un momento de disfrute a todos los asistentes.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores, el momento de servicio y la integración con el cronograma de su evento, para garantizar una experiencia impecable.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer parte de este evento.",
-    },
-    "Congreso": {
-        "titulo_tipo": "CONGRESO",
-        "intro": "En los congresos y encuentros profesionales, los espacios de networking cobran vida con experiencias gastronómicas únicas. El gelato artesanal GIA es el complemento perfecto para generar conversaciones y momentos de conexión.",
-        "subtitulo": "Propuesta GIA para su congreso",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para enriquecer los espacios de pausa y networking de su congreso con una experiencia memorable.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores y el momento ideal del servicio dentro del programa del congreso.",
-        "despedida": "Quedamos atentos para acompañarlos en este importante evento.",
-    },
-    "Quinceañero": {
-        "titulo_tipo": "QUINCEAÑERO",
-        "intro": "Los quince años son un momento único e irrepetible. El gelato artesanal de GIA añade un toque fresco y especial a esta celebración, creando un recuerdo dulce que perdurará para siempre.",
-        "subtitulo": "Propuesta GIA para sus quince años",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para sorprender y deleitar a todos los invitados en esta noche tan especial.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores y el momento ideal del servicio para que el gelato sea uno de los momentos más recordados de la noche.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer parte de esta celebración tan especial.",
-    },
-    "Graduación": {
-        "titulo_tipo": "GRADUACIÓN",
-        "intro": "Una graduación es el cierre de un ciclo y el inicio de nuevos sueños. Celebrar con gelato artesanal GIA convierte este logro en un momento fresco, elegante y memorable para todos los presentes.",
-        "subtitulo": "Propuesta GIA para su graduación",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, pensado para celebrar junto a sus seres queridos en un momento tan importante.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores y el momento del servicio para que el gelato sea la nota especial de esta celebración.",
-        "despedida": "Quedamos atentos para acompañarlos y celebrar juntos este gran logro.",
-    },
-    "Otro": {
-        "titulo_tipo": "EVENTO ESPECIAL",
-        "intro": "En GIA Gelateria nos especializamos en crear momentos únicos a través del gelato artesanal. Nuestra propuesta está diseñada para complementar su evento con una experiencia gastronómica memorable.",
-        "subtitulo": "Propuesta GIA para su evento",
-        "descripcion": "Servicio de gelato artesanal servido en sitio, diseñado para integrarse al ambiente del evento y sorprender a sus invitados con un momento distinto y especial.",
-        "nota_reserva": "Las fechas se confirman únicamente con el abono correspondiente.",
-        "cierre": "Con gusto coordinamos la selección de sabores y el momento ideal del servicio dentro del cronograma de su evento.",
-        "despedida": "Quedamos atentos para acompañarlos y hacer parte de su evento.",
-    },
+    "Boda":              "Un momento fresco y elegante que sus invitados van a recordar.",
+    "Matrimonio":        "Un momento fresco y elegante que sus invitados van a recordar.",
+    "Quinceañero":       "Un toque dulce y diferente para una noche única.",
+    "Cumpleaños":        "Gelato artesanal servido en vivo para celebrar con los suyos.",
+    "Evento Corporativo":"Un detalle distinto para sus invitados y su equipo.",
+    "Congreso":          "Una pausa fresca que invita a conversar.",
+    "Graduación":        "Un cierre dulce para celebrar un gran logro.",
+    "Otro":              "Gelato artesanal servido en vivo para sus invitados.",
 }
+
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+         "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+def fmt_fecha(d: date) -> str:
+    return f"{d.day} de {MESES[d.month - 1]} de {d.year}"
+
+def hoy() -> date:
+    """Fecha de hoy en Colombia (el servidor está en otra zona horaria)."""
+    return datetime.now(ZoneInfo("America/Bogota")).date()
+
+DIAS_VALIDEZ = 30   # la propuesta vence a los 30 días de expedida
+DIAS_SALDO   = 5    # el saldo se paga 5 días antes del evento
+
+def condiciones(expedida: date, evento: date | None) -> tuple[list[str], bool]:
+    """Condiciones con fechas reales. El segundo valor dice si se paga todo de una vez."""
+    vence = expedida + timedelta(days=DIAS_VALIDEZ)
+    if evento is None:
+        return ["La fecha queda reservada al recibir el anticipo.",
+                f"El saldo se paga {DIAS_SALDO} días antes del evento.",
+                f"Válida hasta el {fmt_fecha(vence)}."], False
+    limite = evento - timedelta(days=DIAS_SALDO)
+    if limite <= expedida:   # evento muy cercano: ya no hay plazo para el saldo
+        return ["La fecha queda reservada al recibir el pago total.",
+                "Sujeta a disponibilidad del carrito."], True
+    return ["La fecha queda reservada al recibir el anticipo.",
+            f"Saldo: hasta el {fmt_fecha(limite)}.",
+            f"Válida hasta el {fmt_fecha(min(vence, limite))}."], False
+
+def su_evento(tipo: str) -> str:
+    return "su evento" if tipo == "Otro" else f"su {tipo.lower()}"
+
+def titulo_tipo(tipo: str) -> str:
+    return "Evento especial" if tipo == "Otro" else tipo
 
 # ── Header/Footer en cada página ──────────────────────────────────────────────
 PAGE_W, PAGE_H = letter
 MARGIN_X      = 0.6 * inch
-LOGO_H        = 0.95 * inch
+LOGO_H        = 0.88 * inch
 LOGO_W        = 2.0  * inch
 BARRERA_H     = 0.44 * inch
 TOP_MARGIN    = LOGO_H + 0.42 * inch
-BOTTOM_MARGIN = BARRERA_H + 0.22 * inch
+BOTTOM_MARGIN = BARRERA_H + 0.12 * inch
 
 def _dibujar_pagina(c, doc):
     """Dibuja logo (header) y barrera (footer) en cada página."""
@@ -144,12 +125,12 @@ def _dibujar_pagina(c, doc):
     if os.path.exists(LOGO_PATH):
         logo_img = ImageReader(LOGO_PATH)
         x = (PAGE_W - LOGO_W) / 2
-        y = PAGE_H - LOGO_H - 0.38 * inch   # margen superior amplio
+        y = PAGE_H - LOGO_H - 0.30 * inch   # margen superior amplio
         c.drawImage(logo_img, x, y, width=LOGO_W, height=LOGO_H,
                     preserveAspectRatio=True, mask="auto")
 
     # línea dorada bajo el logo
-    ly = PAGE_H - LOGO_H - 0.42 * inch
+    ly = PAGE_H - LOGO_H - 0.35 * inch
     c.setStrokeColor(GOLD)
     c.setLineWidth(0.9)
     c.line(MARGIN_X, ly, PAGE_W - MARGIN_X, ly)
@@ -164,153 +145,137 @@ def _dibujar_pagina(c, doc):
     c.restoreState()
 
 
-# ── Generador de PDF ───────────────────────────────────────────────────────────
-def generar_pdf(nombre: str, tipo: str, fecha: str, cantidad: int, es_rural: bool) -> bytes:
-    texto  = TEXTOS[tipo]
-    precio = calcular_precio(cantidad, es_rural)
-    buf    = io.BytesIO()
-
+# ── Generador de PDF (una sola página) ─────────────────────────────────────────
+def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
+                es_rural: bool, asesor: dict, lugar: str = "",
+                expedida: date | None = None, escala: float = 1.0) -> bytes:
+    expedida = expedida or hoy()
+    fecha    = fmt_fecha(evento) if evento else "Por definir"
+    reglas, pago_total = condiciones(expedida, evento)
+    precio   = calcular_precio(cantidad, es_rural)
+    anticipo = precio // 2
+    buf      = io.BytesIO()
     doc = SimpleDocTemplate(
-        buf,
-        pagesize=letter,
-        leftMargin=MARGIN_X,
-        rightMargin=MARGIN_X,
-        topMargin=TOP_MARGIN,
-        bottomMargin=BOTTOM_MARGIN,
+        buf, pagesize=letter, leftMargin=MARGIN_X, rightMargin=MARGIN_X,
+        topMargin=TOP_MARGIN, bottomMargin=BOTTOM_MARGIN,
+        title=f"Propuesta GIA - {titulo_tipo(tipo)} - {nombre}", author="GIA Gelateria",
     )
+    ancho = doc.width - 12   # el marco de reportlab tiene 6 pt de aire a cada lado
 
-    ancho = PAGE_W - 2 * MARGIN_X
-
-    # ── Estilos ────────────────────────────────────────────────────────────────
-    def estilo(nombre_e, **kw):
-        base = dict(
-            fontName="Times-Roman", fontSize=10,
-            textColor=BLACK, leading=16, spaceAfter=0,
-        )
+    def est(n, **kw):
+        base = dict(fontName="Times-Roman", fontSize=12, leading=16, textColor=BLACK)
         base.update(kw)
-        return ParagraphStyle(nombre_e, **base)
+        return ParagraphStyle(n, **base)
 
-    s_titulo    = estilo("titulo",    fontName="Times-Bold",   fontSize=13,
-                         textColor=NAVY, alignment=TA_CENTER, spaceAfter=4, leading=20)
-    s_seccion   = estilo("seccion",   fontName="Times-Bold",   fontSize=12,
-                         textColor=NAVY, spaceAfter=4, leading=17)
-    s_body      = estilo("body",      fontSize=12, alignment=TA_JUSTIFY, leading=18, spaceAfter=6)
-    s_item      = estilo("item",      fontSize=12, leftIndent=14, leading=17, spaceAfter=3)
-    s_precio    = estilo("precio",    fontName="Times-Bold",   fontSize=12,
-                         textColor=NAVY, spaceAfter=6, leading=18)
-    s_firma     = estilo("firma",     fontName="Times-Bold",   fontSize=12,
-                         textColor=NAVY, leading=18)
-    s_firma_sub = estilo("firma_sub", fontSize=11, textColor=GRAY, leading=15)
-    s_validez   = estilo("validez",   fontSize=11, textColor=GRAY,
-                         alignment=TA_CENTER, leading=15)
+    s_titulo = est("titulo", fontName="Times-Bold", fontSize=24, leading=30, textColor=NAVY, alignment=TA_CENTER)
+    s_frase  = est("frase", fontName="Times-Italic", fontSize=13, leading=17, textColor=GRAY, alignment=TA_CENTER)
+    s_label  = est("label", fontSize=11, leading=13, textColor=GRAY)
+    s_dato   = est("dato", fontName="Times-Bold", fontSize=13, leading=16, textColor=NAVY)
+    s_sec    = est("sec", fontName="Times-Bold", fontSize=14, leading=19, textColor=NAVY, spaceAfter=4)
+    s_item   = est("item", leftIndent=11, bulletIndent=0, spaceAfter=3)
+    s_caja   = est("caja", textColor=colors.white, alignment=TA_CENTER)
+    s_precio = est("precio", fontName="Times-Bold", fontSize=24, leading=31, textColor=colors.white, alignment=TA_CENTER)
 
-    story = []
+    def lista(titulo, items):
+        return [Paragraph(titulo, s_sec)] + [Paragraph(i, s_item, bulletText="•") for i in items]
 
-    # ── Título ─────────────────────────────────────────────────────────────────
-    story.append(Paragraph(
-        f"PROPUESTA GIA GELATERIA: {texto['titulo_tipo']} — {fecha.upper()}",
-        s_titulo
-    ))
-    story.append(Spacer(1, 4))
-
-    # ── Saludo ─────────────────────────────────────────────────────────────────
-    story.append(Paragraph(f"Estimado/a <b>{nombre}</b>,", s_body))
-    story.append(Spacer(1, 2))
-    story.append(Paragraph(
-        "Gracias por pensar en GIA Gelateria para acompañarlos en un día tan especial.",
-        s_body
-    ))
-    story.append(Spacer(1, 2))
-    story.append(Paragraph(texto["intro"], s_body))
-    story.append(Spacer(1, 5))
-
-    # ── Sección propuesta ──────────────────────────────────────────────────────
-    story.append(Paragraph(texto["subtitulo"], s_seccion))
-    story.append(Paragraph(texto["descripcion"], s_body))
-    story.append(Spacer(1, 3))
-
-    # ── Incluye ────────────────────────────────────────────────────────────────
-    story.append(Paragraph("Incluye:", s_seccion))
-
-    transporte_txt = (
-        "Transporte ida y regreso (zona rural — fuera de Cartagena)"
-        if es_rural else
-        "Transporte ida y regreso dentro de Cartagena"
-    )
-    items = [
-        f"Servicio de hasta <b>{cantidad} gelatos</b> artesanales (vasos de 4 oz)",
-        "Estación móvil de gelato GIA, de estética clásica y cuidada",
-        transporte_txt,
-        "Servicio atendido por el equipo GIA, garantizando presentación y fluidez: 1 persona",
-        "Vasos, cucharas y servilletas brandeadas GIA",
-    ]
-    for item in items:
-        story.append(Paragraph(f"• {item}", s_item))
-
-    story.append(Spacer(1, 5))
-
-    # ── Línea dorada + Precio ──────────────────────────────────────────────────
-    story.append(HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=5))
-    story.append(Paragraph(f"Inversión total: {fmt_precio(precio)}", s_precio))
-    story.append(HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=5))
-
-    # ── Requerimientos técnicos ────────────────────────────────────────────────
-    story.append(Paragraph("Requerimientos técnicos", s_seccion))
-    for req in [
-        "Punto de corriente 220V",
-        "Espacio mínimo para instalación: 200 cm de alto, 160 cm de fondo y 80 cm de frente",
-    ]:
-        story.append(Paragraph(f"• {req}", s_item))
-    story.append(Spacer(1, 5))
-
-    # ── Condiciones de reserva ─────────────────────────────────────────────────
-    story.append(Paragraph("Condiciones de reserva", s_seccion))
-    condiciones = [
-        "Para confirmar la fecha, requerimos el 50% de la inversión total como anticipo. El 50% restante deberá cancelarse cinco (5) días antes del evento.",
-        "La fecha quedará oficialmente reservada una vez recibido el anticipo.",
-        (
-            "Transferencias: <b>GIA Cartagena SAS</b> · NIT 901.961.461-3 · "
-            "Bancolombia Cuenta de Ahorros N.° 787-00009-886"
-        ),
-    ]
-    for cond in condiciones:
-        story.append(Paragraph(f"• {cond}", s_item))
-    story.append(Spacer(1, 3))
-    story.append(Paragraph("Esta cotización tiene validez por 30 días.", s_validez))
-    story.append(Spacer(1, 5))
-
-    # ── Cierre ─────────────────────────────────────────────────────────────────
-    story.append(Paragraph(texto["cierre"], s_body))
-
-    # ── Fotografías + firma en página 2 ───────────────────────────────────────
-    story.append(PageBreak())
-    story.append(Paragraph("Fotografías GIA", s_seccion))
-    story.append(Spacer(1, 6))
-    fotos = [p for p in [FOTO1_PATH, FOTO2_PATH, FOTO3_PATH] if os.path.exists(p)]
-    if fotos:
-        ancho_foto = (ancho - 0.15*inch * (len(fotos)-1)) / len(fotos)
-        celdas = [[Image(f, width=ancho_foto, height=ancho_foto*1.3) for f in fotos]]
-        tabla = Table(celdas, colWidths=[ancho_foto]*len(fotos), hAlign="CENTER")
-        tabla.setStyle(TableStyle([
-            ("ALIGN",        (0,0), (-1,-1), "CENTER"),
-            ("VALIGN",       (0,0), (-1,-1), "MIDDLE"),
-            ("LEFTPADDING",  (0,0), (-1,-1), 3),
-            ("RIGHTPADDING", (0,0), (-1,-1), 3),
+    def columnas(izq, der, w1):
+        t = Table([[izq, der]], colWidths=[w1, ancho - w1])
+        t.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (0, 0), 16),
+            ("RIGHTPADDING", (1, 0), (1, 0), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ]))
-        story.append(tabla)
-    story.append(Spacer(1, 16))
+        return t
 
-    # ── Despedida y firma ──────────────────────────────────────────────────────
-    story.append(HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=8))
-    story.append(Paragraph(texto["despedida"], s_body))
-    story.append(Spacer(1, 4))
-    story.append(Paragraph("Cordialmente,", s_body))
-    story.append(Spacer(1, 12))
-    story.append(Paragraph("MELISSA GIL", s_firma))
-    story.append(Paragraph("Co-fundadora & CEO", s_firma_sub))
-    story.append(Paragraph("GIA Gelateria", s_firma_sub))
+    story = [
+        Paragraph(f"Cartagena de Indias, {fmt_fecha(expedida)}",
+                  est("exp", fontName="Times-Italic", fontSize=11, leading=14, textColor=GRAY, alignment=TA_CENTER)),
+        Spacer(1, 3),
+        Paragraph(f"Propuesta para {su_evento(tipo)}", s_titulo),
+        Paragraph(TEXTOS[tipo], s_frase),
+        Spacer(1, 9),
+    ]
+
+    # Datos del evento
+    datos = Table(
+        [[Paragraph(x, s_label) for x in ("Cliente", "Fecha del evento", "Lugar")],
+         [Paragraph(escape(nombre), s_dato), Paragraph(escape(fecha), s_dato),
+          Paragraph(escape(lugar) or ("Fuera de Cartagena" if es_rural else "Cartagena"), s_dato)]],
+        colWidths=[ancho * 0.42, ancho * 0.295, ancho * 0.285])
+    datos.setStyle(TableStyle([
+        ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 12), ("TOPPADDING", (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    story += [datos, Spacer(1, 9)]
+
+    # Fotos: misma altura, ancho según proporción
+    fotos = [f for f in FOTOS if os.path.exists(f)]
+    if fotos:
+        aire  = 8
+        prop  = [ImageReader(f).getSize() for f in fotos]
+        prop  = [w / h for w, h in prop]
+        alto  = (ancho - aire * (len(fotos) - 1)) / sum(prop) * escala
+        fila, anchos = [], []
+        for i, (f, r) in enumerate(zip(fotos, prop)):
+            if i:
+                fila.append(""); anchos.append(aire)
+            fila.append(Image(f, width=alto * r, height=alto)); anchos.append(alto * r)
+        t = Table([fila], colWidths=anchos)
+        t.setStyle(TableStyle([(p, (0, 0), (-1, -1), 0) for p in
+                   ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")]))
+        story += [t, Spacer(1, 11)]
+
+    # Incluye + precio
+    incluye = lista("Incluye", [
+        f"<b>Hasta {cantidad} gelatos</b> artesanales en vaso de 4 oz",
+        "Carrito GIA, con transporte, montaje y desmontaje",
+        "<b>4 horas de servicio</b>, con 1 persona del equipo GIA",
+        "Sabores a su elección, con nuestra asesoría",
+        "Vasos, cucharas y servilletas GIA",
+    ])
+    caja = Table([[[
+        Paragraph("Inversión total", s_caja),
+        Paragraph(fmt_precio(precio), s_precio),
+        Paragraph("Pago total para reservar" if pago_total else
+                  f"Anticipo (50%): <b>{fmt_precio(anticipo)}</b><br/>"
+                  f"Saldo: <b>{fmt_precio(precio - anticipo)}</b>", s_caja),
+    ]]], colWidths=[ancho * 0.44])
+    caja.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), NAVY),
+        ("TOPPADDING", (0, 0), (-1, -1), 13), ("BOTTOMPADDING", (0, 0), (-1, -1), 15),
+    ]))
+    story += [columnas(incluye, caja, ancho * 0.56), Spacer(1, 8),
+              HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=7)]
+
+    # Reserva + requisitos
+    reserva = lista("Para reservar",
+                    reglas[:-1] + ["Pago a nombre de Jonathan Álvarez Ospina."] + reglas[-1:])
+    sitio = lista("En el lugar necesitamos", [
+        "Un punto de corriente de 220V",
+        "Espacio libre: 160 cm de largo, 80 cm de ancho y 200 cm de alto",
+    ])
+    story += [columnas(reserva, sitio, ancho * 0.52), Spacer(1, 7),
+              HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=7)]
+
+    # Firma centrada
+    centro = dict(alignment=TA_CENTER)
+    story += [
+        Spacer(1, 4),
+        Paragraph("Será un placer acompañarlos", est("cierre", fontName="Times-Italic", fontSize=14, leading=17, textColor=GRAY, **centro)),
+        Spacer(1, 3),
+        Paragraph(asesor["nombre"], est("firma", fontName="Times-Bold", fontSize=20, leading=25, textColor=NAVY, **centro)),
+        Paragraph(f"{asesor['cargo']}, GIA Gelateria" if asesor["cargo"] else "GIA Gelateria", est("cargo", fontSize=13, leading=17, **centro)),
+    ]
+    if asesor["whatsapp"]:
+        story.append(Paragraph(f"WhatsApp {asesor['whatsapp']}", est("tel", textColor=GRAY, **centro)))
 
     doc.build(story, onFirstPage=_dibujar_pagina, onLaterPages=_dibujar_pagina)
+    # Con nombres muy largos, achica un poco las fotos para no pasar de una hoja.
+    if doc.page > 1 and escala > 0.7:
+        return generar_pdf(nombre, tipo, evento, cantidad, es_rural, asesor, lugar,
+                           expedida, escala - 0.1)
     return buf.getvalue()
 
 
@@ -420,119 +385,145 @@ div[data-testid="stDateInput"] label {
 </style>
 """, unsafe_allow_html=True)
 
-# ── Header ─────────────────────────────────────────────────────────────────────
-if os.path.exists(PATRON_PATH):
-    st.image(PATRON_PATH, use_container_width=True)
+def pagina(clave_fija=None):
+    # ── Header ─────────────────────────────────────────────────────────────────────
+    if os.path.exists(PATRON_PATH):
+        st.image(PATRON_PATH, width="stretch")
 
-col_logo, col_titulo = st.columns([1, 2.5])
-with col_logo:
-    if os.path.exists(LOGO_PATH):
-        st.image(LOGO_PATH, width=130)
-with col_titulo:
+    col_logo, col_titulo = st.columns([1, 2.5])
+    with col_logo:
+        if os.path.exists(LOGO_PATH):
+            st.image(LOGO_PATH, width=130)
+    with col_titulo:
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("## Generador de Propuestas")
+        st.markdown("<span style='color:#B8A96A;font-size:13px;letter-spacing:1px'>GELATO ARTESANAL · CARTAGENA</span>", unsafe_allow_html=True)
+
+    st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
+
+    # ── Formulario ─────────────────────────────────────────────────────────────────
+    claves = list(ASESORES)
+
+    with st.form("cotizacion_form"):
+        st.markdown("### Datos del evento")
+
+        col1, col2 = st.columns(2)
+        with col1:
+            nombre = st.text_input("Nombre del cliente", placeholder="Ej: Paula Restrepo")
+            tipo   = st.selectbox("Tipo de evento", list(TEXTOS.keys()))
+        with col2:
+            fecha_ev = st.date_input("Fecha del evento", value=None, min_value=hoy(),
+                                     format="DD/MM/YYYY")
+            cantidad = st.number_input("Cantidad de gelatos", min_value=10, max_value=500,
+                                       value=100, step=5)
+
+        st.markdown("<br>", unsafe_allow_html=True)
+        ubicacion = st.radio(
+            "Ubicación del evento",
+            ["Cartagena (ciudad / Centro Histórico)",
+             "Rural / fuera de Cartagena  (+$400.000 transporte)"],
+            horizontal=True,
+        )
+        es_rural = "Rural" in ubicacion
+        lugar = st.text_input("Nombre del lugar (opcional)", placeholder="Ej: Casa 1537")
+
+        sin_fecha = st.checkbox("El cliente todavía no tiene fecha")
+        # Con enlace propio la firma queda fija; en el enlace general se elige.
+        if clave_fija:
+            clave = clave_fija
+            st.caption(f"Firma: {ASESORES[clave]['nombre']}")
+        else:
+            clave = st.selectbox("Quién firma", claves,
+                                 format_func=lambda k: ASESORES[k]["nombre"])
+
+        submitted = st.form_submit_button("Generar propuesta")
+
+    # ── Resultado ──────────────────────────────────────────────────────────────────
+    if submitted:
+        if not nombre.strip():
+            st.error("Por favor ingresa el nombre del cliente.")
+        elif fecha_ev is None and not sin_fecha:
+            st.error("Elige la fecha del evento o marca que todavía no hay fecha.")
+        else:
+            evento = None if sin_fecha else fecha_ev
+            fecha  = fmt_fecha(evento) if evento else "Por definir"
+            precio = calcular_precio(cantidad, es_rural)
+
+            st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
+            st.markdown("### Resumen")
+
+            col_r1, col_r2 = st.columns(2)
+            with col_r1:
+                st.markdown(f"**Cliente:** {nombre}")
+                st.markdown(f"**Evento:** {titulo_tipo(tipo)}")
+                st.markdown(f"**Fecha:** {fecha}")
+            with col_r2:
+                st.markdown(f"**Gelatos:** {cantidad}")
+                st.markdown(f"**Ubicación:** {'Rural / fuera de Cartagena' if es_rural else 'Cartagena'}")
+
+            st.markdown(f"""
+            <div class="precio-box">
+                <div class="precio-label">Inversión total</div>
+                <div class="precio-valor">{fmt_precio(precio)}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            # Anticipo
+            anticipo = precio // 2
+            if condiciones(hoy(), evento)[1]:
+                st.warning("El evento es en 5 días o menos: la propuesta pide el pago total para reservar.")
+            else:
+                st.markdown(
+                    f"<center style='color:#666;font-size:13px'>Anticipo 50%: <b>{fmt_precio(anticipo)}</b> · Saldo: <b>{fmt_precio(precio - anticipo)}</b></center>",
+                    unsafe_allow_html=True)
+
+            st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
+
+            # PDF
+            with st.spinner("Generando PDF..."):
+                pdf_bytes = generar_pdf(nombre.strip(), tipo, evento, cantidad, es_rural, ASESORES[clave], lugar.strip())
+
+            nombre_archivo = f"Propuesta GIA - {titulo_tipo(tipo)} - {nombre.strip()}.pdf"
+
+            st.download_button(
+                label="⬇  Descargar propuesta en PDF",
+                data=pdf_bytes,
+                file_name=nombre_archivo,
+                mime="application/pdf",
+            )
+
+    # ── Escala de precios ──────────────────────────────────────────────────────────
+    with st.expander("Ver escala de precios completa"):
+        st.markdown("""
+        <div class="escala-header">
+            <span>Gelatos</span>
+            <span>Cartagena</span>
+            <span>Rural / Fuera CTG</span>
+        </div>
+        """, unsafe_allow_html=True)
+        for qty in [25, 50, 75, 100, 125, 150, 200]:
+            p_ctg   = calcular_precio(qty, False)
+            p_rural = calcular_precio(qty, True)
+            st.markdown(f"""
+            <div class="escala-row">
+                <span>{qty} gelatos</span>
+                <span>{fmt_precio(p_ctg)}</span>
+                <span>{fmt_precio(p_rural)}</span>
+            </div>
+            """, unsafe_allow_html=True)
+        st.markdown("<br><small style='color:#999'>Precio base 100 gelatos Cartagena: $2.500.000 COP · Rural incluye +$400.000 transporte</small>", unsafe_allow_html=True)
+
+    # ── Footer ─────────────────────────────────────────────────────────────────────
     st.markdown("<br>", unsafe_allow_html=True)
-    st.markdown("## Generador de Cotizaciones")
-    st.markdown("<span style='color:#B8A96A;font-size:13px;letter-spacing:1px'>GELATO ARTESANAL · CARTAGENA</span>", unsafe_allow_html=True)
-
-st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
-
-# ── Formulario ─────────────────────────────────────────────────────────────────
-with st.form("cotizacion_form"):
-    st.markdown("### Datos del evento")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        nombre = st.text_input("Nombre del cliente", placeholder="Ej: Paula Restrepo")
-        tipo   = st.selectbox("Tipo de evento", list(TEXTOS.keys()))
-    with col2:
-        fecha    = st.text_input("Fecha del evento", placeholder="Ej: 18 de septiembre 2026")
-        cantidad = st.number_input("Cantidad de gelatos", min_value=10, max_value=500,
-                                   value=100, step=5)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-    ubicacion = st.radio(
-        "Ubicación del evento",
-        ["Cartagena (ciudad / Centro Histórico)",
-         "Rural / fuera de Cartagena  (+$400.000 transporte)"],
-        horizontal=True,
+    st.markdown(
+        "<center style='color:#aaa;font-size:11px'>GIA Gelateria · Cartagena de Indias · gelato artesanal</center>",
+        unsafe_allow_html=True
     )
-    es_rural = "Rural" in ubicacion
 
-    submitted = st.form_submit_button("Calcular y generar cotización")
 
-# ── Resultado ──────────────────────────────────────────────────────────────────
-if submitted:
-    if not nombre.strip():
-        st.error("Por favor ingresa el nombre del cliente.")
-    elif not fecha.strip():
-        st.error("Por favor ingresa la fecha del evento.")
-    else:
-        precio = calcular_precio(cantidad, es_rural)
-
-        st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
-        st.markdown("### Resumen de cotización")
-
-        col_r1, col_r2 = st.columns(2)
-        with col_r1:
-            st.markdown(f"**Cliente:** {nombre}")
-            st.markdown(f"**Evento:** {TEXTOS[tipo]['titulo_tipo']}")
-            st.markdown(f"**Fecha:** {fecha}")
-        with col_r2:
-            st.markdown(f"**Gelatos:** {cantidad}")
-            st.markdown(f"**Ubicación:** {'Rural / fuera de Cartagena' if es_rural else 'Cartagena'}")
-
-        st.markdown(f"""
-        <div class="precio-box">
-            <div class="precio-label">Inversión total</div>
-            <div class="precio-valor">{fmt_precio(precio)}</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-        # Anticipo
-        anticipo = precio // 2
-        st.markdown(
-            f"<center style='color:#666;font-size:13px'>Anticipo 50%: <b>{fmt_precio(anticipo)}</b> · Saldo: <b>{fmt_precio(precio - anticipo)}</b></center>",
-            unsafe_allow_html=True
-        )
-
-        st.markdown("<div class='gold-line'></div>", unsafe_allow_html=True)
-
-        # PDF
-        with st.spinner("Generando PDF..."):
-            pdf_bytes = generar_pdf(nombre, tipo, fecha, cantidad, es_rural)
-
-        nombre_archivo = f"Propuesta GIA - {TEXTOS[tipo]['titulo_tipo']} {nombre.replace(' ','_')}.pdf"
-
-        st.download_button(
-            label="⬇  Descargar Cotización PDF",
-            data=pdf_bytes,
-            file_name=nombre_archivo,
-            mime="application/pdf",
-        )
-
-# ── Escala de precios ──────────────────────────────────────────────────────────
-with st.expander("Ver escala de precios completa"):
-    st.markdown("""
-    <div class="escala-header">
-        <span>Gelatos</span>
-        <span>Cartagena</span>
-        <span>Rural / Fuera CTG</span>
-    </div>
-    """, unsafe_allow_html=True)
-    for qty in [25, 50, 75, 100, 125, 150, 200]:
-        p_ctg   = calcular_precio(qty, False)
-        p_rural = calcular_precio(qty, True)
-        st.markdown(f"""
-        <div class="escala-row">
-            <span>{qty} gelatos</span>
-            <span>{fmt_precio(p_ctg)}</span>
-            <span>{fmt_precio(p_rural)}</span>
-        </div>
-        """, unsafe_allow_html=True)
-    st.markdown("<br><small style='color:#999'>Precio base 100 gelatos Cartagena: $2.500.000 COP · Rural incluye +$400.000 transporte</small>", unsafe_allow_html=True)
-
-# ── Footer ─────────────────────────────────────────────────────────────────────
-st.markdown("<br>", unsafe_allow_html=True)
-st.markdown(
-    "<center style='color:#aaa;font-size:11px'>GIA Gelateria · Cartagena de Indias · gelato artesanal</center>",
-    unsafe_allow_html=True
-)
+# ── Un enlace por persona ──────────────────────────────────────────────────────
+paginas = [st.Page(pagina, title="GIA Gelateria - Propuestas", icon="🍦", default=True)]
+for _clave, _p in list(ASESORES.items())[1:]:
+    paginas.append(st.Page(partial(pagina, _clave), title=f"{_p['nombre']} - GIA Gelateria",
+                           icon="🍦", url_path=_clave))
+st.navigation(paginas, position="hidden").run()
