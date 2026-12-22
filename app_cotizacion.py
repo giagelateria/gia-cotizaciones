@@ -271,7 +271,8 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
                     reglas[:-1] + ["Pago a nombre de Jonathan Álvarez Ospina."] + reglas[-1:])
     sitio = lista("En el lugar necesitamos", [
         "Un punto de corriente de 220V",
-        "Espacio libre: 160 cm de largo, 80 cm de ancho y 200 cm de alto",
+        "Espacio libre de 2 x 2 metros",
+        "Altura mínima de 2 metros",
     ])
     story += [columnas(reserva, sitio, ancho * 0.52), Spacer(1, 7),
               HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=7)]
