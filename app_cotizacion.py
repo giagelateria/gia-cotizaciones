@@ -55,9 +55,35 @@ SURCHARGE_RURAL   =   300_000
 FIJOS_CTG         = COSTO_EMPLEADO + COSTO_TRANSPORTE
 PRECIO_POR_GELATO = (PRECIO_100_CTG - FIJOS_CTG) / 100   # 21,500
 
+# Ahorro por cantidad: (gelatos, porcentaje). Entre un punto y otro sube poco a poco.
+AHORRO = [(100, 3), (150, 4), (200, 5), (300, 7), (400, 8), (500, 10)]
+
+def precio_lista(cantidad: int) -> int:
+    """Precio en Cartagena sin ahorro por cantidad."""
+    return int(round((FIJOS_CTG + cantidad * PRECIO_POR_GELATO) / 50_000) * 50_000)
+
+def porcentaje_ahorro(cantidad: int) -> float:
+    if cantidad < AHORRO[0][0]:
+        return 0.0
+    for (q1, p1), (q2, p2) in zip(AHORRO, AHORRO[1:]):
+        if cantidad <= q2:
+            return p1 + (p2 - p1) * (cantidad - q1) / (q2 - q1)
+    return AHORRO[-1][1]
+
+def _con_ahorro(cantidad: int) -> int:
+    neto = precio_lista(cantidad) * (1 - porcentaje_ahorro(cantidad) / 100)
+    return int(round(neto / 25_000) * 25_000)
+
 def calcular_precio(cantidad: int, es_rural: bool) -> int:
-    fijos = FIJOS_CTG + (SURCHARGE_RURAL if es_rural else 0)
-    return int(round((fijos + cantidad * PRECIO_POR_GELATO) / 50_000) * 50_000)
+    """Precio final. Pedir menos gelatos nunca cuesta más que pedir más."""
+    precio = min(_con_ahorro(q) for q in range(cantidad, max(cantidad, MAX_GELATOS) + 1))
+    return precio + (SURCHARGE_RURAL if es_rural else 0)
+
+def ahorro(cantidad: int) -> int:
+    """Pesos que se ahorra el cliente frente al precio de lista (desde 100 gelatos)."""
+    if cantidad < AHORRO[0][0]:
+        return 0
+    return max(0, precio_lista(cantidad) - calcular_precio(cantidad, False))
 
 MIN_GELATOS = 50
 MAX_GELATOS = 500
@@ -75,6 +101,9 @@ def sabores(cantidad: int) -> int:
 def personal(cantidad: int) -> str:
     """Quiénes atienden: 1 persona hasta 200 gelatos, 2 en adelante."""
     return "2 personas" if cantidad > 200 else "1 persona"
+
+def fmt_pesos(p: int) -> str:
+    return "${:,.0f}".format(p).replace(",", ".")
 
 def fmt_precio(p: int) -> str:
     return "${:,.0f} COP".format(p).replace(",", ".")
@@ -108,16 +137,16 @@ def condiciones(expedida: date, evento: date | None) -> tuple[list[str], bool]:
     """Condiciones con fechas reales. El segundo valor dice si se paga todo de una vez."""
     vence = expedida + timedelta(days=DIAS_VALIDEZ)
     if evento is None:
-        return ["La fecha queda reservada al recibir el anticipo.",
-                f"El saldo se paga {DIAS_SALDO} días antes del evento.",
-                f"Válida hasta el {fmt_fecha(vence)}."], False
+        return ["La fecha queda reservada al recibir el anticipo",
+                f"El saldo se paga {DIAS_SALDO} días antes del evento",
+                f"Válida hasta el {fmt_fecha(vence)}"], False
     limite = evento - timedelta(days=DIAS_SALDO)
     if limite <= expedida:   # evento muy cercano: ya no hay plazo para el saldo
-        return ["La fecha queda reservada al recibir el pago total.",
-                "Sujeta a disponibilidad del carrito."], True
-    return ["La fecha queda reservada al recibir el anticipo.",
-            f"Saldo: hasta el {fmt_fecha(limite)}.",
-            f"Válida hasta el {fmt_fecha(min(vence, limite))}."], False
+        return ["La fecha queda reservada al recibir el pago total",
+                "Sujeta a disponibilidad del carrito"], True
+    return ["La fecha queda reservada al recibir el anticipo",
+            f"Saldo: hasta el {fmt_fecha(limite)}",
+            f"Válida hasta el {fmt_fecha(min(vence, limite))}"], False
 
 def su_evento(tipo: str) -> str:
     return "su evento" if tipo == "Otro" else f"su {tipo.lower()}"
@@ -184,14 +213,18 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
         base.update(kw)
         return ParagraphStyle(n, **base)
 
-    s_titulo = est("titulo", fontName="Times-Bold", fontSize=24, leading=30, textColor=NAVY, alignment=TA_CENTER)
-    s_frase  = est("frase", fontName="Times-Italic", fontSize=13, leading=17, textColor=GRAY, alignment=TA_CENTER)
-    s_label  = est("label", fontSize=11, leading=13, textColor=GRAY)
-    s_dato   = est("dato", fontName="Times-Bold", fontSize=13, leading=16, textColor=NAVY)
-    s_sec    = est("sec", fontName="Times-Bold", fontSize=14, leading=19, textColor=NAVY, spaceAfter=4)
+    # Una sola letra y cuatro tamaños: 26 título y precio, 18 firma,
+    # 12.5 en negrilla para los encabezados y 12 para todo lo demás.
+    centro   = dict(alignment=TA_CENTER)
+    s_titulo = est("titulo", fontSize=26, leading=32, textColor=NAVY, **centro)
+    s_centro = est("centro", **centro)
+    s_sec    = est("sec", fontName="Times-Bold", fontSize=12.5, leading=17, textColor=NAVY, spaceAfter=2)
+    s_dato   = est("dato")
     s_item   = est("item", leftIndent=11, bulletIndent=0, spaceAfter=3)
-    s_caja   = est("caja", textColor=colors.white, alignment=TA_CENTER)
-    s_precio = est("precio", fontName="Times-Bold", fontSize=24, leading=31, textColor=colors.white, alignment=TA_CENTER)
+    s_caja   = est("caja", textColor=colors.white, **centro)
+    s_cajat  = est("cajat", fontName="Times-Bold", fontSize=12.5, leading=17, textColor=colors.white, **centro)
+    s_precio = est("precio", fontSize=26, leading=35, textColor=colors.white, **centro)
+    s_firma  = est("firma", fontName="Times-Bold", fontSize=18, leading=24, textColor=NAVY, **centro)
 
     def lista(titulo, items):
         return [Paragraph(titulo, s_sec)] + [Paragraph(i, s_item, bulletText="•") for i in items]
@@ -207,17 +240,16 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
         return t
 
     story = [
-        Paragraph(f"Cartagena de Indias, {fmt_fecha(expedida)}",
-                  est("exp", fontName="Times-Italic", fontSize=11, leading=14, textColor=GRAY, alignment=TA_CENTER)),
+        Paragraph(f"Cartagena de Indias, {fmt_fecha(expedida)}", s_centro),
         Spacer(1, 3),
         Paragraph(f"Propuesta para {su_evento(tipo)}", s_titulo),
-        Paragraph(TEXTOS[tipo], s_frase),
+        Paragraph(TEXTOS[tipo], s_centro),
         Spacer(1, 9),
     ]
 
     # Datos del evento
     datos = Table(
-        [[Paragraph(x, s_label) for x in ("Cliente", "Fecha del evento", "Lugar")],
+        [[Paragraph(x, s_sec) for x in ("Cliente", "Fecha del evento", "Lugar")],
          [Paragraph(escape(nombre), s_dato), Paragraph(escape(fecha), s_dato),
           Paragraph(escape(lugar) or ("Fuera de Cartagena" if es_rural else "Cartagena"), s_dato)]],
         colWidths=[ancho * 0.42, ancho * 0.295, ancho * 0.285])
@@ -246,30 +278,38 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
 
     # Incluye + precio
     incluye = lista("Incluye", [
-        f"<b>Hasta {cantidad} gelatos</b> artesanales en vaso de 4 oz",
+        f"Hasta {cantidad} gelatos artesanales en vaso de 4 oz",
         "Carrito GIA, con transporte, montaje y desmontaje",
-        f"<b>4 horas de servicio</b>, con {personal(cantidad)} del equipo GIA",
-        f"<b>{sabores(cantidad)} sabores</b> a su elección",
+        f"4 horas de servicio, con {personal(cantidad)} del equipo GIA",
+        f"{sabores(cantidad)} sabores a su elección",
         "Vasos, cucharas y servilletas GIA",
     ])
-    caja = Table([[[
-        Paragraph("Inversión total", s_caja),
+    texto_caja = [
+        Paragraph("Inversión total", s_cajat),
         Paragraph(fmt_precio(precio), s_precio),
         Paragraph("Pago total para reservar" if pago_total else
-                  f"Anticipo (50%): <b>{fmt_precio(anticipo)}</b><br/>"
-                  f"Saldo: <b>{fmt_precio(precio - anticipo)}</b>", s_caja),
-    ]]], colWidths=[ancho * 0.44])
-    caja.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), NAVY),
-        ("TOPPADDING", (0, 0), (-1, -1), 13), ("BOTTOMPADDING", (0, 0), (-1, -1), 15),
+                  f"Anticipo (50%): {fmt_precio(anticipo)}<br/>"
+                  f"Saldo: {fmt_precio(precio - anticipo)}", s_caja),
+    ]
+    if ahorro(cantidad):
+        texto_caja.insert(2, Paragraph(
+            f"Ahorro por cantidad: {fmt_pesos(ahorro(cantidad))}", s_caja))
+    marco = Table([[texto_caja]], colWidths=[ancho * 0.44 - 12])
+    marco.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 0.7, GOLD),
+        ("TOPPADDING", (0, 0), (-1, -1), 9), ("BOTTOMPADDING", (0, 0), (-1, -1), 11),
     ]))
+    caja = Table([[marco]], colWidths=[ancho * 0.44])
+    caja.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), NAVY)] + [
+        (lado, (0, 0), (-1, -1), 6) for lado in
+        ("LEFTPADDING", "RIGHTPADDING", "TOPPADDING", "BOTTOMPADDING")]))
     story += [columnas(incluye, caja, ancho * 0.56), Spacer(1, 8),
               HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=7)]
 
     # Reserva + requisitos
     reserva = lista("Para reservar",
-                    reglas[:-1] + ["Pago a nombre de Jonathan Álvarez Ospina."] + reglas[-1:])
-    sitio = lista("En el lugar necesitamos", [
+                    reglas[:-1] + ["Pago a nombre de Jonathan Álvarez Ospina"] + reglas[-1:])
+    sitio = lista("Para el montaje", [
         "Un punto de corriente de 220V",
         "Espacio libre de 2 x 2 metros",
         "Altura mínima de 2 metros",
@@ -278,16 +318,15 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
               HRFlowable(width=ancho, thickness=0.6, color=GOLD, spaceAfter=7)]
 
     # Firma centrada
-    centro = dict(alignment=TA_CENTER)
     story += [
+        Spacer(1, 6),
+        Paragraph("Será un placer acompañarlos", s_centro),
         Spacer(1, 4),
-        Paragraph("Será un placer acompañarlos", est("cierre", fontName="Times-Italic", fontSize=14, leading=17, textColor=GRAY, **centro)),
-        Spacer(1, 3),
-        Paragraph(asesor["nombre"], est("firma", fontName="Times-Bold", fontSize=20, leading=25, textColor=NAVY, **centro)),
-        Paragraph(f"{asesor['cargo']}, GIA Gelateria" if asesor["cargo"] else "GIA Gelateria", est("cargo", fontSize=13, leading=17, **centro)),
+        Paragraph(asesor["nombre"], s_firma),
+        Paragraph(f"{asesor['cargo']}, GIA Gelateria" if asesor["cargo"] else "GIA Gelateria", s_centro),
     ]
     if asesor["whatsapp"]:
-        story.append(Paragraph(f"WhatsApp {asesor['whatsapp']}", est("tel", textColor=GRAY, **centro)))
+        story.append(Paragraph(f"WhatsApp {asesor['whatsapp']}", s_centro))
 
     doc.build(story, onFirstPage=_dibujar_pagina, onLaterPages=_dibujar_pagina)
     # Con nombres muy largos, achica un poco las fotos para no pasar de una hoja.
@@ -486,6 +525,9 @@ def pagina(clave_fija=None):
             </div>
             """, unsafe_allow_html=True)
 
+            if ahorro(cantidad):
+                st.success(f"Incluye {fmt_pesos(ahorro(cantidad))} de ahorro por cantidad.")
+
             # Anticipo
             anticipo = precio // 2
             if condiciones(hoy(), evento)[1]:
@@ -508,6 +550,7 @@ def pagina(clave_fija=None):
                 data=pdf_bytes,
                 file_name=nombre_archivo,
                 mime="application/pdf",
+                on_click="ignore",   # así el resumen no desaparece al descargar
             )
 
     # ── Escala de precios ──────────────────────────────────────────────────────────
@@ -522,14 +565,15 @@ def pagina(clave_fija=None):
         for qty in [50, 75, 100, 125, 150, 200, 300, 400, 500]:
             p_ctg   = calcular_precio(qty, False)
             p_rural = calcular_precio(qty, True)
+            nota    = f' (ahorro {fmt_pesos(ahorro(qty))})' if ahorro(qty) else ''
             st.markdown(f"""
             <div class="escala-row">
-                <span>{qty} gelatos, {sabores(qty)} sabores</span>
+                <span>{qty} gelatos, {sabores(qty)} sabores{nota}</span>
                 <span>{fmt_precio(p_ctg)}</span>
                 <span>{fmt_precio(p_rural)}</span>
             </div>
             """, unsafe_allow_html=True)
-        st.markdown("<br><small style='color:#999'>Precio base 100 gelatos Cartagena: $2.500.000 COP · Rural incluye +$300.000 transporte</small>", unsafe_allow_html=True)
+        st.markdown("<br><small style='color:#999'>Desde 100 gelatos ya incluye el ahorro por cantidad · Fuera de Cartagena: +$300.000 de transporte</small>", unsafe_allow_html=True)
 
     # ── Footer ─────────────────────────────────────────────────────────────────────
     st.markdown("<br>", unsafe_allow_html=True)
