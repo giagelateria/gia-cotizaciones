@@ -72,6 +72,10 @@ def sabores(cantidad: int) -> int:
         return 5
     return 6
 
+def personal(cantidad: int) -> str:
+    """Quiénes atienden: 1 persona hasta 200 gelatos, 2 en adelante."""
+    return "2 personas" if cantidad > 200 else "1 persona"
+
 def fmt_precio(p: int) -> str:
     return "${:,.0f} COP".format(p).replace(",", ".")
 
@@ -244,7 +248,7 @@ def generar_pdf(nombre: str, tipo: str, evento: date | None, cantidad: int,
     incluye = lista("Incluye", [
         f"<b>Hasta {cantidad} gelatos</b> artesanales en vaso de 4 oz",
         "Carrito GIA, con transporte, montaje y desmontaje",
-        "<b>4 horas de servicio</b>, con 1 persona del equipo GIA",
+        f"<b>4 horas de servicio</b>, con {personal(cantidad)} del equipo GIA",
         f"<b>{sabores(cantidad)} sabores</b> a su elección",
         "Vasos, cucharas y servilletas GIA",
     ])
@@ -471,7 +475,7 @@ def pagina(clave_fija=None):
                 st.markdown(f"**Evento:** {titulo_tipo(tipo)}")
                 st.markdown(f"**Fecha:** {fecha}")
             with col_r2:
-                st.markdown(f"**Gelatos:** {cantidad} ({sabores(cantidad)} sabores)")
+                st.markdown(f"**Gelatos:** {cantidad} ({sabores(cantidad)} sabores, {personal(cantidad)})")
                 st.markdown(f"**Ubicación:** {'Rural / fuera de Cartagena' if es_rural else 'Cartagena'}")
 
             st.markdown(f"""
